@@ -134,6 +134,7 @@ func (b *Bridge) Connect(ctx context.Context, login Login) (*Session, error) {
 		started:      time.Now(),
 		sets:         []string{},
 		pendingClose: []string{},
+		shapes:       map[string]Shape{},
 	}
 	session.gauge.application.Store(&login.Application)
 	session.touch()

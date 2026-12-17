@@ -81,7 +81,7 @@ func substitute(sql string, params []parameter, oids []uint32) (string, error) {
 
 func literal(p parameter, oid uint32) (string, error) {
 	cast := ""
-	if name, ok := typeNames[oid]; ok {
+	if name := typeName(oid); name != "" {
 		cast = "::" + name
 	}
 

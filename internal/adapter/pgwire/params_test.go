@@ -100,7 +100,7 @@ func TestSubstitute_rejects(t *testing.T) {
 			name:   "binary value of a type the bridge cannot read",
 			sql:    "select $1",
 			params: []parameter{{format: formatBinary, value: make([]byte, 16)}},
-			oids:   []uint32{1186},
+			oids:   []uint32{869},
 		},
 	}
 

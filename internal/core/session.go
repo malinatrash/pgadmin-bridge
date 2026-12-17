@@ -17,10 +17,9 @@ import (
 )
 
 const (
-	probeFixed    = 2
-	describePoint = `"pgb_describe"`
-	rejectedBy    = "42"
-	unsupport     = "0A"
+	probeFixed = 2
+	rejectedBy = "42"
+	unsupport  = "0A"
 )
 
 var parameterNames = []string{
@@ -85,6 +84,7 @@ type Session struct {
 	pendingClose      []string
 	ownsTx            bool
 	hasHiddenSettings bool
+	shapes            map[string]Shape
 }
 
 // Key returns the cancel key of the session.
@@ -134,41 +134,6 @@ func (s *Session) Execute(ctx context.Context, query Query) (*Reply, error) {
 	s.active++
 
 	return reply, nil
-}
-
-// Describe tells which columns a query returns, by running it for no rows; false when that cannot be known.
-func (s *Session) Describe(ctx context.Context, sql string) ([]port.Column, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	stmt := analyze(sql)
-	if !stmt.isWrappable() || s.Tx() == port.TxFailed {
-		return nil, false
-	}
-
-	probe := wrapPlan(stmt, 0, pagingNone).sql
-	if s.Tx() == port.TxActive {
-		return s.describeInTx(ctx, probe)
-	}
-
-	answer, err := s.buffered(ctx, probe, port.PriorityInteractive)
-
-	return answer.Columns, err == nil && answer.IsRowset
-}
-
-// describeInTx keeps a query that cannot be described from aborting the client's transaction.
-func (s *Session) describeInTx(ctx context.Context, probe string) ([]port.Column, bool) {
-	answer, err := s.buffered(ctx, "SAVEPOINT "+describePoint+"; "+probe, port.PriorityInteractive)
-	if err != nil {
-		// when even this fails the transaction is lost, which the client learns from its next statement
-		_, _ = s.buffered(ctx, "ROLLBACK TO SAVEPOINT "+describePoint, port.PriorityInteractive)
-
-		return nil, false
-	}
-
-	_, err = s.buffered(ctx, "RELEASE SAVEPOINT "+describePoint, port.PriorityInteractive)
-
-	return answer.Columns, err == nil && answer.IsRowset
 }
 
 // Sync ends what the bridge opened on its own to page through a result.
@@ -386,6 +351,10 @@ func (s *Session) absorb(stmt statement, result *port.Result) {
 
 	if stmt.changesSession() {
 		s.facts.isValid = false
+	}
+
+	if stmt.changesSession() || stmt.changesCatalog() {
+		clear(s.shapes)
 	}
 
 	if stmt.changesCatalog() {

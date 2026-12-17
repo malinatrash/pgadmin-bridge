@@ -16,15 +16,28 @@ var errBadArray = errors.New("pgwire: malformed array")
 
 // arrayElements maps the array types drivers ask for in binary to the type of their elements.
 var arrayElements = map[uint32]uint32{
+	199:  oidJSON,
+	1000: oidBool,
 	1001: oidBytea,
+	1002: oidChar,
+	1003: oidName,
 	1005: oidInt2,
 	1007: oidInt4,
 	1009: oidText,
+	1014: oidBpchar,
 	1015: oidVarchar,
 	1016: oidInt8,
 	1021: oidFloat4,
 	1022: oidFloat8,
 	1028: oidOID,
+	1115: oidTimestamp,
+	1182: oidDate,
+	1183: oidTime,
+	1185: oidTimestampTZ,
+	1187: oidInterval,
+	1231: oidNumeric,
+	2951: oidUUID,
+	3807: oidJSONB,
 }
 
 // arrayItem is one element of an array in text form.

@@ -32,6 +32,12 @@ const (
 	oidTimestampTZ = 1184
 	oidTimeTZ      = 1266
 	oidVarchar     = 1043
+	oidBpchar      = 1042
+	oidChar        = 18
+	oidName        = 19
+	oidJSON        = 114
+	oidJSONB       = 3802
+	oidInterval    = 1186
 	oidNumeric     = 1700
 	oidUUID        = 2950
 )
@@ -68,15 +74,16 @@ var (
 		16: "bool", 17: "bytea", 18: "char", 19: "name", 20: "int8", 21: "int2", 23: "int4", 25: "text", 26: "oid",
 		114: "json", 700: "float4", 701: "float8", 1042: "bpchar", 1043: "varchar", 1082: "date", 1083: "time",
 		1114: "timestamp", 1184: "timestamptz", 1186: "interval", 1700: "numeric", 2950: "uuid", 3802: "jsonb",
-		1001: "bytea[]", 1005: "int2[]", 1007: "int4[]", 1009: "text[]", 1015: "varchar[]", 1016: "int8[]",
-		1021: "float4[]", 1022: "float8[]", 1028: "oid[]",
 	}
 	textOnlyTypes = map[uint32]bool{oidPoint: true, oidBox: true, oidTimeTZ: true}
-	binaryTypes   = map[uint32]bool{
+	plainTypes    = map[uint32]string{
+		oidText: "", oidVarchar: "", oidBpchar: "", oidName: "", oidChar: "", oidJSON: "", oidJSONB: jsonbVersion,
+	}
+	binaryTypes = map[uint32]bool{
 		oidBool: true, oidBytea: true, oidInt8: true, oidInt2: true, oidInt4: true, oidOID: true, oidFloat4: true,
 		oidFloat8: true, oidDate: true, oidTime: true, oidTimestamp: true, oidTimestampTZ: true, oidNumeric: true,
-		oidUUID: true, 1001: true, 1005: true, 1007: true, 1009: true, 1015: true, 1016: true, 1021: true,
-		1022: true, 1028: true,
+		oidUUID: true, oidText: true, oidVarchar: true, oidBpchar: true, oidName: true, oidChar: true, oidJSON: true,
+		oidJSONB: true, oidInterval: true,
 	}
 )
 
@@ -89,15 +96,35 @@ func columnType(oid uint32) uint32 {
 	return oid
 }
 
+// typeName returns the SQL name of a type the bridge knows, or nothing.
+func typeName(oid uint32) string {
+	if element, isArray := arrayElements[oid]; isArray {
+		return typeNames[element] + "[]"
+	}
+
+	return typeNames[oid]
+}
+
+// isBinary reports whether the bridge can send a column of this type in binary.
+func isBinary(oid uint32) bool {
+	_, isArray := arrayElements[oid]
+
+	return isArray || binaryTypes[oid]
+}
+
 // decode turns a binary parameter into its text form.
 func decode(raw []byte, oid uint32) (string, error) {
 	if element, isArray := arrayElements[oid]; isArray {
 		return decodeArray(raw, element)
 	}
 
+	if prefix, isPlain := plainTypes[oid]; isPlain {
+		return strings.ToValidUTF8(strings.TrimPrefix(string(raw), prefix), "\uFFFD"), nil
+	}
+
 	switch oid {
-	case oidText, oidVarchar:
-		return strings.ToValidUTF8(string(raw), "\uFFFD"), nil
+	case oidInterval:
+		return decodeInterval(raw)
 	case oidBytea:
 		return `\x` + hex.EncodeToString(raw), nil
 	case oidNumeric:
@@ -113,12 +140,7 @@ func decode(raw []byte, oid uint32) (string, error) {
 	case oidDate, oidTime, oidTimestamp, oidTimestampTZ:
 		return decodeTemporal(raw, oid)
 	default:
-		name, ok := typeNames[oid]
-		if !ok {
-			name = strconv.FormatUint(uint64(oid), 10)
-		}
-
-		return "", malformed("binary parameter of type %s is not supported", name)
+		return "", malformed("binary parameter of type %s is not supported", cmp.Or(typeName(oid), strconv.FormatUint(uint64(oid), 10)))
 	}
 }
 
@@ -194,9 +216,13 @@ func encode(text string, oid uint32) ([]byte, error) {
 		return encodeArray(text, element)
 	}
 
+	if prefix, isPlain := plainTypes[oid]; isPlain {
+		return []byte(prefix + text), nil
+	}
+
 	switch oid {
-	case oidText, oidVarchar:
-		return []byte(text), nil
+	case oidInterval:
+		return encodeInterval(text)
 	case oidBool:
 		return []byte{boolByte(text)}, nil
 	case oidInt2, oidInt4, oidInt8, oidOID:

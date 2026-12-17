@@ -1,6 +1,7 @@
 package pgwire
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -20,12 +21,6 @@ type prepared struct {
 	oids []uint32
 }
 
-// described is what a client learns about a prepared statement, asked once.
-type described struct {
-	columns  []port.Column
-	isRowset bool
-}
-
 // portal is a bound statement; it runs once, when first described or executed.
 type portal struct {
 	sql     string
@@ -42,7 +37,7 @@ type conn struct {
 	wire      *wire
 	session   *core.Session
 	prepared  map[string]prepared
-	described map[string]described
+	described map[string]core.Shape
 	portals   map[string]*portal
 	hasFailed bool
 }
@@ -53,7 +48,7 @@ func newConn(server *Server, socket net.Conn) *conn {
 		socket:    socket,
 		wire:      newWire(socket),
 		prepared:  map[string]prepared{},
-		described: map[string]described{},
+		described: map[string]core.Shape{},
 		portals:   map[string]*portal{},
 	}
 }
@@ -361,13 +356,17 @@ func (c *conn) describeStatement(ctx context.Context, name string) error {
 		return malformed("unknown prepared statement %q", name)
 	}
 
-	count := max(len(source.oids), placeholders(source.sql))
-	body := binary.BigEndian.AppendUint16(nil, uint16(count))
+	shape, isKnown := c.described[name]
+	if !isKnown {
+		shape = c.shapeOf(ctx, &source)
+		c.prepared[name], c.described[name] = source, shape
+	}
 
-	for i := range count {
-		oid := uint32(oidText)
-		if i < len(source.oids) && source.oids[i] != 0 {
-			oid = source.oids[i]
+	body := binary.BigEndian.AppendUint16(nil, uint16(len(source.oids)))
+
+	for _, oid := range source.oids {
+		if oid == 0 {
+			oid = oidText
 		}
 
 		body = binary.BigEndian.AppendUint32(body, oid)
@@ -375,24 +374,42 @@ func (c *conn) describeStatement(ctx context.Context, name string) error {
 
 	c.wire.send(msgParameters, body)
 
-	shape, isKnown := c.described[name]
-	if !isKnown {
-		if sql, err := substitute(source.sql, make([]parameter, count), source.oids); err == nil {
-			shape.columns, shape.isRowset = c.session.Describe(ctx, sql)
-		}
-
-		c.described[name] = shape
-	}
-
-	if !shape.isRowset {
+	if !shape.IsRowset {
 		c.wire.send(msgNoData, nil)
 
 		return nil
 	}
 
-	c.wire.columns(shape.columns, make([]int16, len(shape.columns)))
+	c.wire.columns(shape.Columns, make([]int16, len(shape.Columns)))
 
 	return nil
+}
+
+// shapeOf asks what the statement takes and returns, and fills in the parameter types the driver left open.
+func (c *conn) shapeOf(ctx context.Context, source *prepared) core.Shape {
+	oids := make([]uint32, max(len(source.oids), placeholders(source.sql)))
+	copy(oids, source.oids)
+	source.oids = oids
+
+	blank, err := substitute(source.sql, make([]parameter, len(oids)), oids)
+	if err != nil {
+		return core.Shape{}
+	}
+
+	types := make([]string, 0, len(oids))
+	for _, oid := range oids {
+		types = append(types, cmp.Or(typeName(oid), "unknown"))
+	}
+
+	shape := c.session.Describe(ctx, core.Outline{SQL: source.sql, Blank: blank, Types: types})
+
+	for i, inferred := range shape.Params {
+		if i < len(oids) && oids[i] == 0 {
+			oids[i] = inferred
+		}
+	}
+
+	return shape
 }
 
 func (c *conn) execute(ctx context.Context, message *cursor) error {
@@ -529,7 +546,7 @@ func formatsFor(columns []port.Column, wanted []int16) []int16 {
 			want = wanted[0]
 		}
 
-		if want == formatBinary && binaryTypes[columnType(column.Type)] {
+		if want == formatBinary && isBinary(columnType(column.Type)) {
 			formats[i] = formatBinary
 		}
 	}

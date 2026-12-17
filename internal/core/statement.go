@@ -44,7 +44,7 @@ var (
 )
 
 var kinds = map[string]kind{
-	"SELECT": kindRead, "WITH": kindRead, "TABLE": kindRead, "VALUES": kindRead,
+	wordSelect: kindRead, "WITH": kindRead, "TABLE": kindRead, "VALUES": kindRead,
 	"SHOW": kindRead, "EXPLAIN": kindRead, "FETCH": kindRead, "MOVE": kindRead,
 	"INSERT": kindWrite, "UPDATE": kindWrite, "DELETE": kindWrite, "MERGE": kindWrite, "COPY": kindWrite,
 	"BEGIN": kindTx, "START": kindTx, "COMMIT": kindTx, "END": kindTx, "ROLLBACK": kindTx,
@@ -79,12 +79,23 @@ func analyze(sql string) statement {
 	return stmt
 }
 
+// isQuery reports a statement that reads tables or makes rows up.
+func (s statement) isQuery() bool {
+	return s.first == wordSelect || s.first == "WITH" || s.first == "TABLE" || s.first == "VALUES"
+}
+
 // isWrappable reports whether the statement can be read through a subquery or a cursor.
 func (s statement) isWrappable() bool {
-	isQuery := s.first == "SELECT" || s.first == "WITH" || s.first == "TABLE" || s.first == "VALUES"
 	isPlain := !s.isMulti && !writeWords.MatchString(s.skeleton) && !lockWords.MatchString(s.skeleton)
 
-	return isQuery && isPlain
+	return s.isQuery() && isPlain
+}
+
+// isPreparable reports whether the server can tell the shape of the statement without running it.
+func (s statement) isPreparable() bool {
+	isWrite := s.kind == kindWrite && s.first != "COPY"
+
+	return !s.isMulti && (isWrite || s.isQuery())
 }
 
 // changesSession reports whether settings such as the search path may differ afterwards.
@@ -115,7 +126,7 @@ func (s statement) readsTxid() bool {
 // isCatalogRead reports a read-only statement over the system catalogs with nothing volatile in it.
 func (s statement) isCatalogRead() bool {
 	text := strings.TrimRight(strings.TrimSpace(s.sql), ";")
-	isQuery := s.first == "SELECT" || s.first == "WITH"
+	isQuery := s.first == wordSelect || s.first == "WITH"
 	isSingle := !strings.Contains(text, ";")
 
 	return isQuery && isSingle && catalogWords.MatchString(text) && !volatileWords.MatchString(text)

@@ -172,7 +172,7 @@ func TestDecode_rejects(t *testing.T) {
 		oid  uint32
 	}{
 		{name: "short numeric", raw: []byte{0, 0}, oid: oidNumeric},
-		{name: "interval", raw: make([]byte, 16), oid: 1186},
+		{name: "inet", raw: make([]byte, 8), oid: 869},
 		{name: "short integer", raw: []byte{1}, oid: oidInt4},
 		{name: "short uuid", raw: []byte{1, 2}, oid: oidUUID},
 		{name: "short date", raw: []byte{1, 2}, oid: oidDate},

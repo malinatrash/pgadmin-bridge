@@ -20,7 +20,7 @@ const (
 	viaCached    = " (cached)"
 	viaSkipped   = " (unchanged)"
 	viaPartial   = " (first rows)"
-	tagSelect    = "SELECT"
+	wordSelect   = "SELECT"
 	cursorPrefix = "pgb_"
 )
 
@@ -115,7 +115,7 @@ func (r *Reply) Close() {
 	r.stop()
 
 	if !r.isDone && !r.hasFailed {
-		r.finish(fmt.Sprintf("%s %d%s", tagSelect, r.count, viaPartial))
+		r.finish(fmt.Sprintf("%s %d%s", wordSelect, r.count, viaPartial))
 	}
 
 	if r.session != nil {
@@ -189,7 +189,7 @@ func (r *Reply) complete() {
 	r.tag = tagOf(r.status, r.count)
 
 	if r.paging != pagingNone {
-		r.tag = fmt.Sprintf("%s %d", tagSelect, r.count)
+		r.tag = fmt.Sprintf("%s %d", wordSelect, r.count)
 	}
 
 	r.finish(r.tag)
@@ -241,7 +241,7 @@ func tagOf(status string, count int) string {
 		return last
 	}
 
-	return fmt.Sprintf("%s %d", tagSelect, count)
+	return fmt.Sprintf("%s %d", wordSelect, count)
 }
 
 func rowCapError(rowCap int) *port.PgError {
