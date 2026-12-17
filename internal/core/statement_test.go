@@ -20,6 +20,9 @@ func TestAnalyze(t *testing.T) {
 		{name: "begin", sql: "BEGIN", first: "BEGIN", kind: kindTx},
 		{name: "set", sql: "set search_path to app", first: "SET", kind: kindSet},
 		{name: "ddl", sql: "create table t ()", first: "CREATE", kind: kindOther},
+		{name: "literal at the end", sql: "select a from t where b = 'paid' ;", first: "SELECT", kind: kindRead, body: "select a from t where b = 'paid'"},
+		{name: "quoted name at the end", sql: `select a from "T" -- x`, first: "SELECT", kind: kindRead, body: `select a from "T"`},
+		{name: "dollar quote at the end", sql: "select $$x$$;", first: "SELECT", kind: kindRead, body: "select $$x$$"},
 		{name: "two statements", sql: "select 1; select 2", first: "SELECT", kind: kindOther, expected: true},
 		{name: "semicolon in a literal", sql: "select ';' ; ", first: "SELECT", kind: kindRead},
 	}

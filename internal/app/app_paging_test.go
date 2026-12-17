@@ -117,3 +117,16 @@ func TestApp_RowCap(t *testing.T) {
 	expect(t, "kinds of an update", client.Query("update t set x = 1").Kinds, "CZ")
 	expect(t, "updates sent as they are", s.started("update t set x = 1")-s.started(`"pgb"`+"\nupdate"), 1)
 }
+
+func TestApp_LiteralAtTheEndIsKept(t *testing.T) {
+	t.Parallel()
+
+	s := start(t, func(file *config.File) { file.RowCap = 1200 })
+	client := s.connect()
+	sql := "select two where status = 'paid'"
+
+	expect(t, "kinds outside a transaction", client.Query(sql).Kinds, "TDDCZ")
+	client.Query("begin")
+	expect(t, "kinds inside a transaction", client.Query(sql).Kinds, "TDDCZ")
+	expect(t, "statements that kept the literal and the limit", s.started(sql+"\n) \"pgb\" limit 1201"), 2)
+}

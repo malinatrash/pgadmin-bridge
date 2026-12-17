@@ -3,7 +3,7 @@ package sqltext
 
 import "strings"
 
-// Skeleton upper-cases a statement and blanks literals, quoted names and comments, keeping offsets.
+// Skeleton upper-cases a statement and blanks comments and the inside of quotes, keeping offsets.
 func Skeleton(sql string) string {
 	out := []byte(sql)
 
@@ -19,8 +19,14 @@ func Skeleton(sql string) string {
 			continue
 		}
 
+		isComment := sql[i] == '-' || sql[i] == '/'
+		isClosed := end-1 > i && sql[end-1] == sql[i]
+
 		for j := i; j < end; j++ {
-			out[j] = ' '
+			isQuote := j == i || (isClosed && j == end-1)
+			if isComment || !isQuote {
+				out[j] = ' '
+			}
 		}
 
 		i = end
