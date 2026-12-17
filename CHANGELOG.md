@@ -5,6 +5,59 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-17
+
+Version 2 is the bridge rewritten in Go. It reads the same `config.json`, serves the same web UI and
+speaks to the same clients, so upgrading is replacing the image.
+
+### Changed
+
+- **Go instead of Python.** One static binary with no dependencies and a container of a few megabytes
+  instead of about 200 MB. Install from source with `go install`; the `pip` install is gone.
+- **One statement where an IDE sends five.** The session checks DataGrip and JDBC send around every
+  query (`SHOW TRANSACTION ISOLATION LEVEL`, `current_database()` with `current_schemas()`, the
+  keepalive) are answered from what the bridge knows about the session and never reach pgAdmin.
+- **The catalog cache proves its answers.** An answer is reused while a fingerprint of the system
+  catalogs shows the schema unchanged, so it can be kept for an hour by default and across restarts
+  instead of seconds. DDL sent through the bridge drops it at once. A config written by version 1
+  with the cache off gets it turned on.
+- Results are read through a `LIMIT`: the page a client asked for (`setMaxRows`, `Execute` with a row
+  count) is no longer cut out of a whole table that pgAdmin loaded first. Paging inside a transaction
+  goes through a cursor.
+- Array columns keep their own type, so `ResultSet.getArray()` works.
+- Statements an IDE sends on its own wait behind yours on the same pgAdmin login, long statements are
+  polled less often (up to 2 s apart after a minute), and the bridge runs fewer calls at once when
+  pgAdmin starts failing.
+- Backends are closed when the bridge stops, instead of holding database connections until pgAdmin's
+  session expires.
+
+### Added
+
+- **Row cap** (default 100 000): a query that returns more ends with an error instead of filling
+  pgAdmin's memory, which every result passes through whole.
+- **Skip unchanged introspection** (experimental, off by default): incremental "what changed since my
+  last look" catalog queries are answered with nothing when the fingerprint proves the schema did not
+  change.
+- Prepared statements are described (`Describe` of a statement returns its columns), so the JDBC
+  driver keeps working after it switches a statement to server-side on its fifth execution.
+- Binary `numeric` and array parameters, binary array results.
+- The Overview page shows the load on pgAdmin: how many statements were answered without it and how
+  fast each instance answers.
+
+### Fixed
+
+- A `PreparedStatement` with an untyped parameter failed on its fifth execution with "Received
+  resultset tuples, but no field structure for them".
+- `setBigDecimal` failed with "binary parameter of type numeric is not supported".
+- `SET SESSION x` and `SET x=y` without spaces are told apart by the setting they change when a released
+  backend is reopened.
+
+### Security
+
+- The web UI refuses requests sent by other web sites. Before, a page open in the same browser could
+  change the bridge's settings or make it sign in to another address with the saved pgAdmin password.
+  Update if you run version 1.
+
 ## [1.1.1] - 2026-12-17
 
 ### Fixed
@@ -73,7 +126,8 @@ First public release as **pgadmin-bridge** (previously developed as `pgproxy`).
 - The data directory variable is now `PGADMIN_BRIDGE_DATA`; `PGPROXY_DATA` is still read.
 - Renaming an instance in the UI keeps its saved password.
 
-[Unreleased]: https://github.com/malinatrash/pgadmin-bridge/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/malinatrash/pgadmin-bridge/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/malinatrash/pgadmin-bridge/compare/v1.1.1...v2.0.0
 [1.1.1]: https://github.com/malinatrash/pgadmin-bridge/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/malinatrash/pgadmin-bridge/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/malinatrash/pgadmin-bridge/compare/v1.0.0...v1.0.1

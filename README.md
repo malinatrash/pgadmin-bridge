@@ -12,7 +12,7 @@ No direct database port, VPN or SSH bastion needed: if you can open pgAdmin in a
 [![CI](https://github.com/malinatrash/pgadmin-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/malinatrash/pgadmin-bridge/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/malinatrash/pgadmin-bridge?sort=semver)](https://github.com/malinatrash/pgadmin-bridge/releases)
 [![Docker image](https://img.shields.io/badge/ghcr.io-pgadmin--bridge-2496ED?logo=docker&logoColor=white)](https://github.com/malinatrash/pgadmin-bridge/pkgs/container/pgadmin-bridge)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
+[![Go 1.27+](https://img.shields.io/badge/go-1.27%2B-00ADD8?logo=go&logoColor=white)](go.mod)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 <img src="docs/screenshots/overview.png" alt="pgadmin-bridge web UI: connect DataGrip or psql to a PostgreSQL server that is only reachable through pgAdmin" width="900">
@@ -36,7 +36,8 @@ its Query Tool, exactly as if you typed them in the browser.
   the database or pgAdmin side changes, and pgAdmin's own audit log keeps recording every statement.
 - **Any client.** psql, DataGrip, DBeaver, TablePlus, pgcli, JDBC/Spring, psycopg, node-postgres,
   Go `pgx`, Rails, Django: anything that speaks the PostgreSQL wire protocol (simple and extended).
-- **Zero dependencies.** Pure Python standard library, one small container, a modern web UI to configure it.
+- **Zero dependencies.** One static binary built from the Go standard library alone, a container of a few
+  megabytes, a modern web UI to configure it.
 
 ## How it works
 
@@ -59,21 +60,34 @@ flowchart LR
 
 - **Full client compatibility**: simple *and* extended query protocol, so JDBC drivers, DataGrip and
   DBeaver work without `preferQueryMode=simple`. Bind parameters are inlined as typed literals; binary
-  result formats are produced for int, float, numeric, bool, uuid, bytea, date, time and timestamp.
+  formats are read and written for int, float, numeric, bool, uuid, bytea, date, time, timestamp and
+  the common arrays. Prepared statements are described, so drivers that switch to server-side
+  statements keep working.
 - **Real Postgres behaviour**: column types, `NOTICE`s, error codes with positions (so your IDE
   highlights the error), transaction status (`BEGIN`/`COMMIT`/`ROLLBACK`), query cancel.
 - **Many pgAdmins at once**: prod, staging and the analytics pgAdmin side by side. If two instances
   have a server with the same name, use `instance/server` as the User.
+- **Light on pgAdmin**: the bridge answers what it already knows without asking. Keepalive pings,
+  `SHOW`, cosmetic `SET`s and the session checks an IDE sends around every query never reach pgAdmin,
+  which leaves one statement where DataGrip sends five.
+- **Introspection once, not every time**: answers to catalog queries are kept, on disk too, for as long
+  as a fingerprint of the system catalogs says the schema has not changed. An IDE that reconnects, or
+  a second one that connects, does not read the whole schema again.
+- **Safe for a shared pgAdmin**: pgAdmin loads every result into its own memory before handing it
+  over. The bridge reads queries through a `LIMIT` (the page the client asked for, or the row cap) and
+  through a cursor when a client pages inside a transaction, so one forgotten `SELECT *` cannot take
+  pgAdmin down for everyone.
+- **Polite under load**: your statements overtake an IDE's introspection, long statements are polled
+  less and less often, and the bridge runs fewer calls at once when pgAdmin starts failing.
 - **Idle backend release**: a forgotten DataGrip tab does not hold a production connection for hours.
-  Idle sessions give their backend back and get a fresh one on the next query, with session `SET`s replayed.
-- **Guardrails**: optional read-only sessions and a statement timeout applied to every backend.
+  Idle sessions give their backend back and get a fresh one on the next query, with session `SET`s
+  replayed. Backends are closed when the bridge stops.
+- **Guardrails**: optional read-only sessions, a statement timeout and a row cap applied to every backend.
 - **Web UI**: connection-string builder for psql, JDBC, URI and libpq env, live connections with
-  one-click disconnect, a searchable SQL and HTTP log, light and dark themes.
-- **Persistent**: settings and pgAdmin session cookies live in one volume and survive restarts.
-- **Light on pgAdmin**: keep-alive HTTPS connections and gzip, a pool of logins so statements from several
-  clients run in parallel, rows streamed to the client as pgAdmin hands them out and fetched in one go
-  where pgAdmin supports it. Keepalive pings (`SELECT 1`), `select version()`, `SHOW` of known settings
-  and cosmetic `SET`s are answered locally, so an idle IDE tab costs pgAdmin nothing.
+  one-click disconnect, a searchable SQL and HTTP log, how much load the bridge spared pgAdmin and how
+  fast each pgAdmin answers, light and dark themes.
+- **Persistent**: settings, pgAdmin session cookies and the catalog cache live in one volume and
+  survive restarts.
 
 ## Quick start
 
@@ -98,17 +112,17 @@ docker run -d --name pgadmin-bridge --restart unless-stopped \
 The compose file publishes Postgres on host port `5555` (so it never clashes with a local Postgres)
 and the web UI on `8080`, both on loopback only. Change them with `BRIDGE_PORT` and `BRIDGE_WEB_PORT`.
 
-### pip
+### go install
 
 ```bash
-pip install git+https://github.com/malinatrash/pgadmin-bridge.git
+go install github.com/malinatrash/pgadmin-bridge/v2/cmd/pgadmin-bridge@latest
 pgadmin-bridge --port 5432 --web-port 8080      # data in ./data
 ```
 
 ### From source
 
 ```bash
-python3 -m pgadmin_bridge                        # Python 3.11+, no dependencies
+go run ./cmd/pgadmin-bridge                      # Go 1.27+, no dependencies
 ```
 
 ### First run
@@ -166,11 +180,12 @@ psycopg.connect("host=127.0.0.1 port=5432 user=billing-primary dbname=billing pa
 |---|---|
 | <img src="docs/screenshots/connections.png" alt="Live client connections with backend and transaction state"> | <img src="docs/screenshots/logs.png" alt="Searchable log of every SQL statement and pgAdmin HTTP call"> |
 
-- **Overview**: counts, a connection-string builder, a getting-started checklist and recent activity.
+- **Overview**: counts, a connection-string builder, a getting-started checklist, the load on pgAdmin
+  (statements answered without it, how fast each instance answers) and recent activity.
 - **Instances**: add, edit, test and remove pgAdmin instances and see the servers each one exposes.
 - **Connections**: every client with its backend state (open or released), open transaction, idle
   time, number of queries, and a disconnect button.
-- **Settings**: proxy password, read-only sessions, statement timeout, idle backend release,
+- **Settings**: proxy password, read-only sessions, statement timeout, row cap, idle backend release,
   parallel pgAdmin sessions, catalog cache. Applied live, without a restart.
 - **Logs**: every statement with timing and result tag, sessions opening and closing, every HTTP
   call to pgAdmin. Filter by kind or search; press `/` to focus the search.
@@ -185,8 +200,10 @@ Settings from the web UI are stored in `config.json` in the data directory and a
 | Read-only sessions | off | Every backend starts with `default_transaction_read_only = on`. |
 | Statement timeout | `0` (off) | `statement_timeout` for every backend, in seconds. `120` is a sensible production default. |
 | Release idle backend after | `600` s | Closes the Query Tool of an idle client outside a transaction; also sets `idle_in_transaction_session_timeout`. |
+| Row cap | `100000` | The most rows one query may return; `0` turns it off. A longer result ends with an error instead of filling pgAdmin's memory. |
 | Parallel pgAdmin sessions | `4` | Logins kept per pgAdmin instance. pgAdmin serializes the requests of one login, so this is how many statements run at once across all clients of that instance. |
-| Catalog cache | `0` (off) | Seconds to keep results of read-only `pg_catalog` / `information_schema` queries, shared by all clients. Tames the introspection storm of DataGrip and DBeaver. |
+| Catalog cache | `3600` s | The longest an answer to a read-only `pg_catalog` / `information_schema` query is kept; `0` turns the cache off. An answer is reused only while a fingerprint of the system catalogs shows the schema unchanged, and DDL sent through the bridge drops it at once. |
+| Skip unchanged introspection | off | Experimental. Answers an IDE's "what changed since my last look" queries with nothing when the fingerprint proves the schema did not change. |
 
 Command line and environment:
 
@@ -220,7 +237,9 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - A batch of several statements returns only the result of the last one (pgAdmin's behaviour).
 - Bind parameters are inlined as literals, so every execution is planned separately.
 - `COPY`, `LISTEN/NOTIFY`, SSL between client and bridge, and the replication protocol are not supported.
-- Every statement costs at least two HTTP round trips to pgAdmin, so expect tens of milliseconds of overhead per query.
+- Every statement that reaches pgAdmin costs at least two HTTP round trips, so expect tens of milliseconds of overhead per query.
+- `bytea` values come back as pgAdmin's placeholder text; select `encode(column, 'hex')` to read them.
+- A result is limited to the row cap, because pgAdmin would hold all of it in memory.
 - pgAdmin sign-in must be email and password through the login form. OAuth2, Kerberos and other SSO-only setups are not supported yet.
 
 ## FAQ
@@ -266,12 +285,14 @@ account, so access and audit stay personal. Sharing one instance would make ever
 ## Development
 
 ```bash
-python3 -m unittest discover tests -b -v
+make test       # go test -race ./...
+make lint       # golangci-lint run ./...
 ```
 
-The tests run a raw wire client (and `psql`, when installed) through the bridge into a fake pgAdmin
-built on the standard library ([`tests/fake_pgadmin.py`](tests/fake_pgadmin.py)). See
-[CONTRIBUTING.md](CONTRIBUTING.md) for the project layout and conventions.
+The tests run a raw wire client (and `psql`, when installed) through the bridge into a stand-in
+pgAdmin ([`internal/adapter/pgadmin/pgadmintest`](internal/adapter/pgadmin/pgadmintest)). See
+[CONTRIBUTING.md](CONTRIBUTING.md) for the project layout, the conventions and the checks against a
+real pgAdmin.
 
 ## License
 

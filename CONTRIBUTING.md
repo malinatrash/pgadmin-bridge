@@ -5,56 +5,73 @@ thing you can send; see the issue templates.
 
 ## Ground rules
 
-- **Standard library only.** The bridge runs in locked-down corporate networks; it must install with
-  nothing but Python 3.11+. The web UI is plain ES modules and CSS: no framework, no build step, no CDN.
+- **Standard library only.** The bridge runs in locked-down corporate networks; it must build with
+  nothing but Go. `go.mod` has no requirements, in tests either. The web UI is plain ES modules and
+  CSS: no framework, no build step, no CDN.
 - **No new access.** Features must not let a client do anything the user could not do in the pgAdmin
   browser UI with the same account.
-- Small modules with one job each. If a file grows past ~250 lines, it probably wants to be split.
+- **Never more load than a person in the browser.** Before adding a call to pgAdmin, ask whether the
+  bridge already knows the answer.
+- Code follows the Go skills of [samber/cc-skills-golang](https://github.com/samber/cc-skills-golang)
+  and passes `golangci-lint` with the repository's [.golangci.yml](.golangci.yml). Comments are one
+  line: say what the reader cannot see in the code.
 
 ## Running it
 
 ```bash
-python3 -m pgadmin_bridge --port 5433 --web-port 8081    # data in ./data
-python3 -m unittest discover tests -b -v                 # tests; installs nothing
-pipx run ruff==0.8.4 check pgadmin_bridge tests           # lint, as in CI
+make run        # data in ./data, PG on 127.0.0.1:5432, web UI on 127.0.0.1:8080
+make test       # every test with the race detector
+make lint       # golangci-lint, as in CI
 ```
 
-The tests start a fake pgAdmin ([`tests/fake_pgadmin.py`](tests/fake_pgadmin.py)) that implements the
-login, the server tree and the Query Tool endpoints, then talk to the bridge with a raw wire client and,
-when it is installed, real `psql`. When you change how the bridge calls pgAdmin, update the fake too.
+The tests start a stand-in pgAdmin 7 ([`pgadmintest`](internal/adapter/pgadmin/pgadmintest)) that
+implements the login, the server tree and the Query Tool endpoints, then talk to the bridge with a raw
+wire client ([`pgwiretest`](internal/adapter/pgwire/pgwiretest)) and, when it is installed, real
+`psql`. When you change how the bridge calls pgAdmin, update the stand-in too, and make it answer the
+way the real pgAdmin does: it once sent ids as numbers where pgAdmin sends strings.
+
+### Checks against a real pgAdmin
+
+The stand-in cannot tell you what pgAdmin really does. Before a release, run a bridge against a
+pgAdmin you may use and point these at it. Both only read.
+
+```bash
+# paging, cursors and binary types through the wire protocol
+PGB_LIVE_ADDR=127.0.0.1:5432 PGB_LIVE_USER=<server> PGB_LIVE_DB=<database> PGB_LIVE_PASSWORD=<proxy password> \
+  go test -tags live -run TestLive -count=1 ./internal/app/
+
+# the PostgreSQL JDBC driver, which is what DataGrip, DBeaver and Spring speak
+PGPASSWORD=<proxy password> java -cp postgresql.jar test/jdbc/Jdbc.java <server> <database> 5432 <schema>
+```
 
 ## Project layout
 
+Ports and adapters: the core knows neither HTTP nor the wire protocol.
+
 ```
-pgadmin_bridge/
-├── __main__.py           CLI: argument parsing, starts both listeners
-├── config.py             config.json in the data dir: load, validate, save
-├── log.py                timestamped log with a ring buffer for the web UI
-├── pg/                   PostgreSQL wire protocol v3, server side
-│   ├── wire.py           message framing: startup, auth, rows, errors
-│   ├── errors.py         pgAdmin error text -> ErrorResponse fields
-│   ├── params.py         Bind parsing, $n -> SQL literal substitution
-│   └── types.py          type OIDs, binary encode/decode
-├── pgadmin/              pgAdmin 4 over HTTP
-│   ├── client.py         login (CSRF), cookies, server tree, serialized calls
-│   └── query_tool.py     one Query Tool = one backend: open, run, fetch, cancel
-├── proxy/                the Postgres listener
-│   ├── server.py         TCP server, live config, idle reaper, status
-│   ├── registry.py       instances -> discovered servers, User resolution
-│   ├── session.py        one client: auth, simple protocol, SET replay
-│   └── extended.py       Parse/Bind/Describe/Execute/Close
-└── web/                  the web UI
-    ├── server.py         HTTP plumbing and static files
-    ├── api.py            JSON API handlers
-    └── static/
-        ├── index.html
-        ├── css/          tokens, base shell, components/, views
-        └── js/           main (router), store, api, dom, icons,
-                          ui/ (drawer, dialog, toast, controls), views/ (one per page)
-tests/
-├── fake_pgadmin.py       stand-in pgAdmin 7 for the tests
-├── helpers.py            wire client and the proxy + web UI fixture
-└── test_*.py
+cmd/pgadmin-bridge/       flags, signals, nothing else
+internal/
+├── app/                  wiring and the lifecycle; the end-to-end tests live here
+├── core/                 the bridge itself
+│   ├── bridge.go         sessions, settings, housekeeping, the live status
+│   ├── session.go        one client: attach, replay of SETs, how a statement is answered
+│   ├── statement.go      what kind of statement this is and what it may change
+│   ├── local.go          answers known without pgAdmin
+│   ├── catalog.go        the catalog cache: answers, schema marks, saved to disk
+│   ├── fingerprint.go    the schema mark and when it is read again
+│   ├── incremental.go    skipping incremental introspection when nothing changed
+│   └── reply.go          rows in pages: LIMIT, cursors, the row cap
+├── port/                 what the core needs from outside: Gateway, Backend, Storage, and their data
+├── adapter/
+│   ├── pgwire/           in: PostgreSQL wire protocol v3 (messages, codecs, parameters, portals)
+│   ├── pgadmin/          out: pgAdmin 4 over HTTP (logins, the queue, the Query Tool, the server tree)
+│   ├── web/              in: the web UI and its JSON API; static/ is embedded
+│   ├── journal/          the log: one line per record, the latest kept for the web UI
+│   └── datadir/          the data directory: settings, cookies, the catalog cache
+├── config/               config.json: load, upgrade, validate, save
+├── event/                the names of the log records
+└── sqltext/              telling SQL code from literals and comments
+test/jdbc/                the JDBC check
 ```
 
 ## Commits and releases
@@ -63,4 +80,4 @@ tests/
 - Add a line to [CHANGELOG.md](CHANGELOG.md) under *Unreleased* for anything users notice.
 - Releases are tags `vX.Y.Z` on `main`. The release workflow builds the multi-arch image for
   `ghcr.io` and creates the GitHub release from the changelog section of that version. Bump
-  `__version__` in [`pgadmin_bridge/__init__.py`](pgadmin_bridge/__init__.py) first.
+  `Version` in [`internal/app/app.go`](internal/app/app.go) first.
