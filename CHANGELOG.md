@@ -5,6 +5,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-17
+
+Run your own service against a database behind pgAdmin, not only an IDE.
+
 ### Added
 
 - Guides for every way to use a database behind pgAdmin: [docs/guides](docs/guides/README.md).
@@ -164,7 +168,8 @@ First public release as **pgadmin-bridge** (previously developed as `pgproxy`).
 - The data directory variable is now `PGADMIN_BRIDGE_DATA`; `PGPROXY_DATA` is still read.
 - Renaming an instance in the UI keeps its saved password.
 
-[Unreleased]: https://github.com/malinatrash/pgadmin-bridge/compare/v2.0.1...HEAD
+[Unreleased]: https://github.com/malinatrash/pgadmin-bridge/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/malinatrash/pgadmin-bridge/compare/v2.0.1...v2.1.0
 [2.0.1]: https://github.com/malinatrash/pgadmin-bridge/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/malinatrash/pgadmin-bridge/compare/v1.1.1...v2.0.0
 [1.1.1]: https://github.com/malinatrash/pgadmin-bridge/compare/v1.1.0...v1.1.1

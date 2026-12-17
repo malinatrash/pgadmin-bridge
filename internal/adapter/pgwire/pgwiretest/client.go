@@ -14,7 +14,7 @@ import (
 
 const (
 	protocolV3  = 196608
-	ioTimeout   = 10 * time.Second
+	ioTimeout   = time.Minute
 	headerSize  = 5
 	cancelCode  = 80877102
 	cancelBytes = 16
