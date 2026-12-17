@@ -44,6 +44,7 @@ class PgAdmin:
         self.fetch_all = None  # None: unknown, True/False: whether /sqleditor/fetch/<tid>/1 exists on this pgAdmin
         self.autocommit_calls = False  # True once a backend came up without autocommit: set it explicitly from then on
         self.lanes = [Lane(self, i) for i in range(max(1, lanes))]
+        self.dids = {}  # server id -> {database name: pgAdmin's database id}
         self.lock = threading.Lock()
 
     def lane(self, reserve=False):
@@ -76,6 +77,16 @@ class PgAdmin:
             out += [dict(s, gid=g["_id"]) for s in nodes]
         return out
 
+    def database(self, ln, node, db):
+        """pgAdmin's id of a database on a server that is connected on this lane."""
+        gid, sid = node["gid"], node["_id"]
+        if db not in self.dids.get(sid, {}):
+            nodes = _items(ln.call("GET", f"/browser/database/nodes/{gid}/{sid}/"))
+            self.dids[sid] = {d["label"]: d["_id"] for d in nodes}
+        if db not in self.dids[sid]:
+            raise ApiError(f"database \"{db}\" does not exist on '{node['label']}' (or pgAdmin does not show it)")
+        return self.dids[sid][db]
+
 
 class Lane:
     """One pgAdmin login: cookie jar, CSRF token, one keep-alive HTTP connection; calls on a lane are serialized."""
@@ -101,16 +112,18 @@ class Lane:
         start = time.monotonic()
         with self.lock:
             try:
-                if not self.authed:
-                    self._auth()
-                st, _, raw = self._request(method, path, json_body=body)
+                for _ in range(2):
+                    if not self.authed:
+                        self._auth()
+                    st, _, raw = self._request(method, path, json_body=body)
+                    if not _rejected(st, raw):
+                        break
+                    self.authed = False  # turned away before pgAdmin handled it: sign in again and repeat once
                 data = json.loads(raw) if raw[:1] in (b"{", b"[") else None
             except TimeoutError:
                 st, data = "timeout", None
             except (OSError, ValueError, http.client.HTTPException) as e:
                 st, data = e, None
-            if st in (301, 302, 401):
-                self.authed = False
         log(f"  http {self} {method} {path} -> {st} {elapsed(start)}")
         if not isinstance(data, dict):
             if isinstance(st, int) and st in (404, 405):
@@ -211,6 +224,11 @@ class Lane:
 
 def _items(resp):
     return resp.get("result") or resp.get("data") or []
+
+
+def _rejected(st, raw):
+    """True if the login or the CSRF token expired; pgAdmin answers those before it runs the request."""
+    return st in (301, 302, 401) or (st == 400 and b"CSRF" in raw)
 
 
 def _slug(name):

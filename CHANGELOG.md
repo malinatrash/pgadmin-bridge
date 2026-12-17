@@ -5,6 +5,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- An expired pgAdmin CSRF token or login is renewed and the request repeated. Before, pgAdmin's
+  `400 The CSRF token is invalid` made every connection fail until the bridge was restarted.
+- Databases other than the server's maintenance database open on pgAdmin 7, which ignores `dbname`
+  and needs the database id in the Query Tool path.
+
 ## [1.1.0] - 2026-10-31
 
 ### Changed

@@ -61,6 +61,15 @@ class ProxyTest(Base):
         self.assertIn(("POST", "/browser/server/connect/1/8", {}), self.fake.calls)
         c.close()
 
+    def test_database_is_opened_by_id(self):
+        c = self.connect(db="app")
+        opened = [p for m, p, b in self.fake.calls if "/initialize/" in p][-1]
+        self.assertTrue(opened.endswith("/1/7/101"), opened)
+        c.close()
+        with self.assertRaises(ConnectionError) as e:
+            self.connect(db="missing")
+        self.assertIn('"missing" does not exist', e.exception.args[0]["M"])
+
     def test_first_lookup_scans_right_after_boot(self):
         """time.monotonic() is the uptime on Linux: a fresh CI VM is less than a minute old."""
         fake = Fake(SERVERS)
@@ -167,6 +176,26 @@ class ProxyTest(Base):
                            capture_output=True, text=True, env=dict(os.environ, PGPASSWORD="pw"), timeout=30)
         self.assertEqual(r.stdout, "1|t|\n2|f|x\n")
         self.assertIn('relation "nope" does not exist', r.stderr)
+
+
+class ExpiryTest(Base):
+    def test_expired_csrf_token_is_renewed(self):
+        self.connect().close()
+        logins, self.fake.csrf = self.fake.logins, "renewed"
+        c = self.connect()
+        self.assertEqual(c.query("select two")[0], "TDDCZ")
+        self.assertLessEqual(self.fake.logins - logins, 1, "the login itself is still good")
+        self.fake.csrf = "renewed again"
+        self.assertEqual(c.query("select two")[0], "TDDCZ")
+        c.close()
+
+    def test_expired_login_is_renewed(self):
+        c = self.connect()
+        self.fake.session = "second"
+        self.fake.csrf = "second"
+        self.fake.tools.clear()
+        self.assertEqual(c.query("select two")[0], "TDDCZ")
+        c.close()
 
 
 if __name__ == "__main__":

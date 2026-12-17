@@ -6,6 +6,7 @@ import threading
 import urllib.parse
 
 SETTINGS = ["PostgreSQL 16.4 (fake)", "16.4", "UTF8", "ISO, MDY", "UTC", "on", "on"]
+DATABASES = {"postgres": 100, "app": 101}
 ERR = 'ERROR:  relation "nope" does not exist\nLINE 1: select * from nope\n                      ^\nSQL state: 42P01\nCharacter: 15'
 
 
@@ -16,6 +17,7 @@ class Fake(http.server.ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), Handler)
         self.servers, self.email, self.password = servers, email, password
         self.tools, self.calls, self.logins, self.sockets, self.fetch_all = {}, [], 0, 0, True
+        self.csrf, self.session = "csrf456", "ok"  # change them to expire the token or every login
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     @property
@@ -55,27 +57,31 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.reply(404, b"<html>Not Found</html>", "text/html")
         else:
             fetch_all = False
-        authed = "pga4_session=ok" in (self.headers.get("Cookie") or "")
+        authed = f"pga4_session={srv.session}" in (self.headers.get("Cookie") or "")
         if path == "/login":
             return self.html('<script>csrfToken": "tok123"</script>')
         if path == "/authenticate/login":
             srv.logins += 1
             ok = body.get("csrf_token") == "tok123" and (body.get("email"), body.get("password")) == (srv.email, srv.password)
-            return self.redirect("/browser/" if ok else "/login", "pga4_session=ok" if ok else None)
+            return self.redirect("/browser/" if ok else "/login", f"pga4_session={srv.session}" if ok else None)
         if not authed:
             return self.redirect("/login")
         if path == "/browser/js/utils.js":
-            return self.html("pgAdmin['csrf_token'] = 'csrf456';")
-        if self.headers.get("X-pgA-CSRFToken") != "csrf456" and method != "GET":
-            return self.json(400, {"success": 0, "errormsg": "CSRF token missing"})
+            return self.html(f"pgAdmin['csrf_token'] = '{srv.csrf}';")
+        if self.headers.get("X-pgA-CSRFToken") != srv.csrf and method != "GET":
+            return self.reply(400, b"<html><p>The CSRF token is invalid.</p></html>", "text/html")
         if path == "/browser/server_group/nodes/":
             return self.json(200, {"success": 1, "data": [{"_id": 1, "label": "Servers"}]})
         if path == "/browser/server/nodes/1/":
             return self.json(200, {"success": 1, "data": srv.servers})
         if path.startswith("/browser/server/connect/"):
             return self.json(200, {"success": 1, "data": {"connected": True}})
+        if path.startswith("/browser/database/nodes/"):
+            return self.json(200, {"success": 1, "data": [{"_id": i, "label": n} for n, i in DATABASES.items()]})
         if path.startswith("/sqleditor/initialize/sqleditor/"):
-            srv.tools[path.split("/")[4]] = {"db": body.get("dbname") or "postgres", "tx": 0, "sql": None, "polled": 0}
+            # like pgAdmin 7: dbname in the body is ignored, only a database id in the path counts
+            did = int(parts[7]) if len(parts) > 7 else DATABASES["postgres"]
+            srv.tools[parts[4]] = {"db": next(n for n, i in DATABASES.items() if i == did), "tx": 0, "sql": None, "polled": 0}
             return self.json(200, {"success": 1, "data": {"connId": tid}})
         if path.startswith("/sqleditor/close/"):
             srv.tools.pop(tid, None)

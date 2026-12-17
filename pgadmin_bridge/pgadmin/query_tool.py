@@ -20,14 +20,19 @@ class QueryTool:
 
     def open(self):
         """Connects the server in pgAdmin (once per lane) and initializes a Query Tool."""
-        gid, sid = self.node["gid"], self.node["_id"]
+        sid = self.node["_id"]
         self.lane = ln = self.pg.lane(reserve=True)
         self.tid = random.randint(1_000_000, 9_999_999)
         try:
-            if sid not in ln.connected:
-                ln.call("POST", f"/browser/server/connect/{gid}/{sid}", {})
-                ln.connected.add(sid)
-            ln.call("POST", f"/sqleditor/initialize/sqleditor/{self.tid}/{gid}/{sid}", {"dbname": self.db})
+            reused = sid in ln.connected
+            try:
+                self._initialize(ln)
+            except ApiError:
+                ln.connected.discard(sid)
+                self.pg.dids.pop(sid, None)
+                if not reused:
+                    raise
+                self._initialize(ln)  # what we remembered about the server was stale: connect it again
         except ApiError:
             ln.connected.discard(sid)
             self.tid = None
@@ -35,6 +40,17 @@ class QueryTool:
             raise
         if self.pg.autocommit_calls:
             self.autocommit()
+
+    def _initialize(self, ln):
+        gid, sid = self.node["gid"], self.node["_id"]
+        if sid not in ln.connected:
+            ln.call("POST", f"/browser/server/connect/{gid}/{sid}", {})
+            ln.connected.add(sid)
+        path = f"/sqleditor/initialize/sqleditor/{self.tid}/{gid}/{sid}"
+        if self.db != self.node.get("db"):
+            # pgAdmin 7 ignores dbname and opens the maintenance database unless the path names another one
+            path += f"/{self.pg.database(ln, self.node, self.db)}"
+        ln.call("POST", path, {"dbname": self.db})
 
     def autocommit(self):
         """pgAdmin's defaults are autocommit on / auto-rollback off; only called when a backend proved otherwise."""
