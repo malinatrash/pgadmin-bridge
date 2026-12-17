@@ -1,9 +1,6 @@
 data/
-__pycache__/
-*.pyc
-*.egg-info/
-build/
-dist/
-.venv/
+/bin/
+/coverage.out
+/coverage.html
 /.claude
 /.idea/

@@ -5,28 +5,41 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Vet
+        run: go vet ./...
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.16.0
+
   test:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python: ["3.11", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
         with:
-          python-version: ${{ matrix.python }}
+          go-version-file: go.mod
       - name: Install psql for the end-to-end test
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
-      - name: Lint
-        run: pipx run ruff==0.8.4 check pgadmin_bridge tests
+      - name: Check go mod tidy
+        run: go mod tidy && git diff --exit-code go.mod
       - name: Test
-        run: python -m unittest discover tests -b -v
+        run: go test -race -shuffle=on ./...
 
   docker:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: docker/build-push-action@v6
         with:
           context: .

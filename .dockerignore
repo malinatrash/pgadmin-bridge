@@ -1,4 +1,5 @@
 *
-!pgadmin_bridge/
-**/__pycache__
-**/*.pyc
+!go.mod
+!cmd/
+!internal/
+**/*_test.go
