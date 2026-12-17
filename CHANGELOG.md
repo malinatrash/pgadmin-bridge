@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-17
+
 ### Fixed
 
 - An expired pgAdmin CSRF token or login is renewed and the request repeated. Before, pgAdmin's
@@ -71,6 +73,8 @@ First public release as **pgadmin-bridge** (previously developed as `pgproxy`).
 - The data directory variable is now `PGADMIN_BRIDGE_DATA`; `PGPROXY_DATA` is still read.
 - Renaming an instance in the UI keeps its saved password.
 
-[Unreleased]: https://github.com/malinatrash/pgadmin-bridge/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/malinatrash/pgadmin-bridge/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/malinatrash/pgadmin-bridge/compare/v1.1.0...v1.1.1
+[1.1.0]: https://github.com/malinatrash/pgadmin-bridge/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/malinatrash/pgadmin-bridge/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/malinatrash/pgadmin-bridge/releases/tag/v1.0.0
