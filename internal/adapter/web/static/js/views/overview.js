@@ -146,7 +146,7 @@ function renderLoad(root) {
 }
 
 function loadRow(label, value, note) {
-  return html`<div class="param"><dt>${label}</dt><dd>${value}</dd><span class="stat-sub">${note}</span></div>`;
+  return html`<div class="param load-row"><dt>${label}${note ? html`<small>${note}</small>` : ""}</dt><dd>${value}</dd></div>`;
 }
 
 function updateStats(root) {
