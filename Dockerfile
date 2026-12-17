@@ -5,9 +5,12 @@ WORKDIR /src
 COPY go.mod ./
 COPY cmd ./cmd
 COPY internal ./internal
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags="-s -w" -o /out/pgadmin-bridge ./cmd/pgadmin-bridge \
- && mkdir /out/data
+# every byte here is pulled by every user: no symbols, no HTTP/2 (pgAdmin speaks 1.1), no inlining
+RUN mkdir -p /out/etc/ssl/certs /data \
+ && cp /etc/ssl/certs/ca-certificates.crt /out/etc/ssl/certs/ \
+ && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -tags nethttpomithttp2 -gcflags=all=-l -ldflags="-s -w" \
+    -o /out/pgadmin-bridge ./cmd/pgadmin-bridge
 
 FROM scratch
 
@@ -16,9 +19,8 @@ LABEL org.opencontainers.image.title="pgadmin-bridge" \
       org.opencontainers.image.source="https://github.com/malinatrash/pgadmin-bridge" \
       org.opencontainers.image.licenses="MIT"
 
-COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
-COPY --from=build /out/pgadmin-bridge /pgadmin-bridge
-COPY --from=build --chown=10001:10001 --chmod=0700 /out/data /data
+COPY --from=build /out/ /
+COPY --from=build --chown=10001:10001 --chmod=0700 /data /data
 
 ENV PGADMIN_BRIDGE_DATA=/data
 USER 10001:10001
