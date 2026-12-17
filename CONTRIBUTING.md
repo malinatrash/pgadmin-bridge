@@ -32,8 +32,14 @@ way the real pgAdmin does: it once sent ids as numbers where pgAdmin sends strin
 
 ### Checks against a real pgAdmin
 
-The stand-in cannot tell you what pgAdmin really does. Before a release, run a bridge against a
-pgAdmin you may use and point these at it. Both only read.
+The stand-in cannot tell you what pgAdmin really does: once it hid that pgAdmin 8.13 had changed how
+it returns long results. CI therefore runs the live tests against real containers, and so can you:
+
+```bash
+test/pgadmin/run.sh 8.14      # or any tag of dpage/pgadmin4; "latest" by default
+```
+
+To check a bridge that is already running, point these at it. Both only read.
 
 ```bash
 # paging, cursors and binary types through the wire protocol
@@ -71,7 +77,9 @@ internal/
 ├── config/               config.json: load, upgrade, validate, save
 ├── event/                the names of the log records
 └── sqltext/              telling SQL code from literals and comments
-test/jdbc/                the JDBC check
+test/
+├── pgadmin/              the live tests against real pgAdmin containers
+└── jdbc/                 the JDBC check
 ```
 
 ## Commits and releases

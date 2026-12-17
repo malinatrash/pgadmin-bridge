@@ -5,6 +5,27 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-17
+
+Update if your pgAdmin is 8.13 or newer.
+
+### Fixed
+
+- **Results were cut to 1,000 rows on pgAdmin 8.13 and later, without an error.** Those versions hand
+  long results out by row numbers; the bridge now reads them that way, and reports an error if pgAdmin
+  ever returns fewer rows than it promised. Version 1 has the same problem.
+- The bridge connects when "Use server cursor?" is on in the preferences of pgAdmin 9.
+- pgAdmin before 7.5, whose login page is different, and accounts nobody has opened in a browser yet.
+- When pgAdmin has no saved password for a server, the error says so and what to do, instead of
+  "pgAdmin: HTTP 401".
+- The numbers in "Load on pgAdmin" no longer disappear in a narrow window.
+
+### Changed
+
+- The image takes 2.8 MB to pull on amd64 and 2.5 MB on arm64, down from 3.7 and 3.4. Its layers are
+  compressed with zstd, which needs Docker 23 or later.
+- CI runs the bridge against real pgAdmin containers from 6.21 to the latest.
+
 ## [2.0.0] - 2026-12-17
 
 Version 2 is the bridge rewritten in Go. It reads the same `config.json`, serves the same web UI and
@@ -126,7 +147,8 @@ First public release as **pgadmin-bridge** (previously developed as `pgproxy`).
 - The data directory variable is now `PGADMIN_BRIDGE_DATA`; `PGPROXY_DATA` is still read.
 - Renaming an instance in the UI keeps its saved password.
 
-[Unreleased]: https://github.com/malinatrash/pgadmin-bridge/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/malinatrash/pgadmin-bridge/compare/v2.0.1...HEAD
+[2.0.1]: https://github.com/malinatrash/pgadmin-bridge/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/malinatrash/pgadmin-bridge/compare/v1.1.1...v2.0.0
 [1.1.1]: https://github.com/malinatrash/pgadmin-bridge/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/malinatrash/pgadmin-bridge/compare/v1.0.1...v1.1.0

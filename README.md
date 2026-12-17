@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="pgadmin_bridge/web/static/favicon.svg" width="72" height="72" alt="">
+<img src="internal/adapter/web/static/favicon.svg" width="72" height="72" alt="">
 
 # pgadmin-bridge
 
@@ -36,8 +36,9 @@ its Query Tool, exactly as if you typed them in the browser.
   the database or pgAdmin side changes, and pgAdmin's own audit log keeps recording every statement.
 - **Any client.** psql, DataGrip, DBeaver, TablePlus, pgcli, JDBC/Spring, psycopg, node-postgres,
   Go `pgx`, Rails, Django: anything that speaks the PostgreSQL wire protocol (simple and extended).
-- **Zero dependencies.** One static binary built from the Go standard library alone, a container of a few
-  megabytes, a modern web UI to configure it.
+- **Zero dependencies.** One static binary built from the Go standard library alone, an image that takes
+  less than 3 MB to pull, a web UI to configure it.
+- **Any pgAdmin.** Every change is tested against real pgAdmin 4 releases from 6.21 to the latest 9.x.
 
 ## How it works
 
@@ -109,6 +110,7 @@ docker run -d --name pgadmin-bridge --restart unless-stopped \
   ghcr.io/malinatrash/pgadmin-bridge:latest
 ```
 
+The image is for amd64 and arm64 and needs Docker 23 or later, or any current Podman.
 The compose file publishes Postgres on host port `5555` (so it never clashes with a local Postgres)
 and the web UI on `8080`, both on loopback only. Change them with `BRIDGE_PORT` and `BRIDGE_WEB_PORT`.
 
@@ -129,6 +131,8 @@ go run ./cmd/pgadmin-bridge                      # Go 1.27+, no dependencies
 
 1. Open the web UI and go to **Instances**, then **Add instance**: name (`prod`), pgAdmin URL
    (`https://pgadmin.company.com`), your pgAdmin email and password. **Test login** lists the servers it sees.
+   The bridge uses the server passwords saved in pgAdmin: if pgAdmin asks for one when you connect,
+   connect there once and tick **Save Password**.
 2. Go to **Settings** and set the **proxy password**. This is what database clients send. It is
    not your pgAdmin password.
 3. On **Overview**, pick a server and copy the connection settings into your client.
@@ -269,8 +273,10 @@ HTTPS access to pgAdmin. It is the option for teams where pgAdmin *is* the basti
 
 ### Which pgAdmin versions are supported?
 
-pgAdmin 4 version 7 and 8, in server mode, with form login. The test suite runs against a fake
-pgAdmin that implements the endpoints the bridge uses.
+pgAdmin 4 from 6.21 to the latest 9.x, in server mode, with form login. CI starts real pgAdmin
+containers of several versions on every change and runs queries, paging, cursors and long results
+through them. Use bridge 2.0.1 or later with pgAdmin 8.13 and newer: earlier ones returned only the
+first 1,000 rows of a result there.
 
 ### Is it fast enough for an IDE?
 

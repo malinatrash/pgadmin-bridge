@@ -22,7 +22,7 @@ import (
 )
 
 // Version is the release this source builds.
-const Version = "2.0.0"
+const Version = "2.0.1"
 
 const shutdownTimeout = 5 * time.Second
 
