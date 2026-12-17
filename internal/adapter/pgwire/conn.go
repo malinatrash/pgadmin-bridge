@@ -127,7 +127,12 @@ func (c *conn) refuse(err error) {
 
 	failure := asFailure(err)
 	if failure.Severity != severityFatal {
-		failure = &port.PgError{Severity: severityFatal, Code: codeConnection, Message: failure.Message}
+		failure = &port.PgError{
+			Severity: severityFatal,
+			Code:     codeConnection,
+			Message:  failure.Message,
+			Hint:     failure.Hint,
+		}
 	}
 
 	c.wire.failure(failure)

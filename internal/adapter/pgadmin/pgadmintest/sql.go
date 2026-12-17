@@ -59,6 +59,7 @@ type tool struct {
 	polled     int
 	tx         int
 	rest       [][]any
+	all        [][]any
 	cursors    map[string]*cursor
 	isCanceled bool
 }

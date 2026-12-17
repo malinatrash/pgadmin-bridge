@@ -30,7 +30,7 @@ const (
 
 var (
 	csrfToken  = regexp.MustCompile(`pgAdmin\['csrf_token'\] = '([^']+)'`)
-	loginToken = regexp.MustCompile(`csrfToken": "([^"]+)"`)
+	loginToken = regexp.MustCompile(`(?:csrfToken": |name="csrf_token" type="hidden" value=)"([^"]+)"`)
 	unsafeName = regexp.MustCompile(`[^\w.-]+`)
 	lenient    = json.JoinOptions(jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
 )
@@ -176,6 +176,10 @@ func (l *lane) judge(c call, status int, raw []byte, err error) (*envelope, erro
 		return &answer, nil
 	}
 
+	if prompt := promptOf(&answer); prompt != nil {
+		return &answer, prompt
+	}
+
 	message := cmpOr(answer.ErrorMsg, fmt.Sprintf("pgAdmin: HTTP %d", status))
 	if answer.Info == infoToolGone || answer.Info == infoConnectLost {
 		return &answer, lost(c.isSafe, "%s", message)
@@ -196,6 +200,10 @@ func (l *lane) authenticate(ctx context.Context) error {
 			return err
 		}
 
+		if err := l.visit(ctx); err != nil {
+			return err
+		}
+
 		if hasToken, err = l.fetchToken(ctx); err != nil {
 			return err
 		}
@@ -209,6 +217,18 @@ func (l *lane) authenticate(ctx context.Context) error {
 	l.isAuthed = true
 
 	return nil
+}
+
+// visit opens the main page once: an account nobody has used in a browser has no preferences before that.
+func (l *lane) visit(ctx context.Context) error {
+	request, err := l.plainRequest(ctx, http.MethodGet, "/browser/", nil)
+	if err != nil {
+		return err
+	}
+
+	_, _, _, err = l.send(request)
+
+	return err
 }
 
 func (l *lane) fetchToken(ctx context.Context) (bool, error) {
@@ -414,12 +434,45 @@ func (l *lane) setConnected(server nodeID, isConnected bool) {
 	delete(l.connected, server)
 }
 
+// promptOf explains an answer with which pgAdmin asks the person in the browser for a server's password.
+func promptOf(answer *envelope) *port.PgError {
+	var asked struct {
+		Server string `json:"server_label"`
+		Reason string `json:"errmsg"`
+		IsAsk  bool   `json:"prompt_password"`
+	}
+
+	isObject := len(answer.Result) > 0 && answer.Result[0] == '{'
+	if isObject {
+		// an answer of another shape asks for nothing
+		_ = json.Unmarshal(answer.Result, &asked, lenient)
+	}
+
+	if !asked.IsAsk {
+		return nil
+	}
+
+	message := fmt.Sprintf("pgAdmin has no working password for server '%s'", asked.Server)
+	if asked.Reason != "" {
+		message += ": " + asked.Reason
+	}
+
+	return &port.PgError{
+		Severity: severityError,
+		Code:     codeConnection,
+		Message:  message,
+		Hint:     "Connect to the server in pgAdmin once and tick Save Password.",
+	}
+}
+
 // isTurnedAway reports an answer pgAdmin gives before running the request: the login or its token expired.
 func isTurnedAway(status int, body []byte) bool {
 	isRedirect := status == http.StatusMovedPermanently || status == http.StatusFound
 	isBadToken := status == http.StatusBadRequest && bytes.Contains(body, []byte("CSRF"))
 
-	return isRedirect || status == http.StatusUnauthorized || isBadToken
+	isSignedOut := status == http.StatusUnauthorized && !bytes.Contains(body, []byte(`"prompt_password"`))
+
+	return isRedirect || isSignedOut || isBadToken
 }
 
 func outcome(status int, err error) string {

@@ -36,6 +36,21 @@ jobs:
       - name: Test
         run: go test -race -shuffle=on ./...
 
+  pgadmin:
+    name: pgAdmin ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["6.21", "7.0", "8.12", "8.14", "9.0", "9.6", "9.17", "latest"]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Live tests against a real pgAdmin
+        run: test/pgadmin/run.sh ${{ matrix.version }}
+
   docker:
     runs-on: ubuntu-latest
     steps:

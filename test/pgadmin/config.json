@@ -1,0 +1,15 @@
+{
+  "version": 2,
+  "password": "only-for-tests",
+  "lanes": 4,
+  "cache": 3600,
+  "row_cap": 100000,
+  "instances": [
+    {
+      "name": "compat",
+      "url": "http://127.0.0.1:5050",
+      "email": "admin@example.com",
+      "password": "only-for-tests"
+    }
+  ]
+}

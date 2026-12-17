@@ -1,0 +1,23 @@
+# A PostgreSQL and a pgAdmin nobody has opened yet, for the checks in CI and on a laptop.
+name: pgb-compat
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_DB: app
+
+  pgadmin:
+    image: dpage/pgadmin4:${PGADMIN_VERSION:-latest}
+    depends_on: [db]
+    ports: ["127.0.0.1:${PGADMIN_PORT:-5050}:80"]
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@example.com
+      PGADMIN_DEFAULT_PASSWORD: only-for-tests
+      PGADMIN_DISABLE_POSTFIX: "1"
+    volumes: ["./servers.json:/pgadmin4/servers.json:ro"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost/misc/ping"]
+      interval: 2s
+      retries: 60

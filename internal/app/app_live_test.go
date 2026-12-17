@@ -111,3 +111,23 @@ func TestLive_BinaryColumnsAndParameters(t *testing.T) {
 	expect(t, "timestamptz", int64(binary.BigEndian.Uint64(cells[5])), 1_000_000)
 	expect(t, "jsonb as text", string(cells[6]), `{"a": 1}`)
 }
+
+func TestLive_EveryRowArrives(t *testing.T) {
+	t.Parallel()
+
+	const total = 25_000
+
+	client := live(t)
+	got := numbers(t, client.Query("select g from generate_series(1, 25000) g order by g").Rows)
+
+	expect(t, "rows of a long result", len(got), total)
+
+	for i, n := range got {
+		if n != i+1 {
+			t.Fatalf("row %d holds %d", i+1, n)
+		}
+	}
+
+	expect(t, "rows of a result of one page", len(client.Query("select g from generate_series(1, 1000) g").Rows), 1000)
+	expect(t, "rows past one page", len(client.Query("select g from generate_series(1, 1001) g").Rows), 1001)
+}

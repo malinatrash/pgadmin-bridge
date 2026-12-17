@@ -78,6 +78,7 @@ type Client struct {
 
 	mu                 sync.Mutex
 	fetchAll           support
+	cursorSwitch       support
 	hasAutocommitCalls bool
 	databases          map[nodeID]map[string]nodeID
 }
@@ -289,6 +290,20 @@ func (c *Client) setFetchAll(known support) {
 	defer c.mu.Unlock()
 
 	c.fetchAll = known
+}
+
+func (c *Client) cursorSwitchSupport() support {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.cursorSwitch
+}
+
+func (c *Client) setCursorSwitch(known support) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.cursorSwitch = known
 }
 
 func (c *Client) needsAutocommit() bool {

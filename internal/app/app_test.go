@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -467,12 +468,14 @@ func TestApp_FetchRest(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name     string
-		isPaged  bool
-		expected int
+		name       string
+		isPaged    bool
+		isWindowed bool
+		expected   int
 	}{
-		{name: "in one call where pgadmin can", isPaged: false, expected: 1},
+		{name: "in one call where pgadmin can", expected: 1},
 		{name: "page by page on an old pgadmin", isPaged: true, expected: 3},
+		{name: "by row numbers since pgadmin 8.13", isWindowed: true, expected: 1},
 	}
 
 	for _, tt := range tests {
@@ -481,19 +484,44 @@ func TestApp_FetchRest(t *testing.T) {
 
 			s := start(t, nil)
 			s.fake.SetPaged(tt.isPaged)
+			s.fake.SetWindowed(tt.isWindowed)
 
-			expect(t, "rows", len(s.connect().Query("select many").Rows), pgadmintest.Many)
+			client := s.connect()
+			rows := client.Query("select many").Rows
+			expect(t, "rows", len(rows), pgadmintest.Many)
+			expect(t, "last row", *rows[len(rows)-1][0], strconv.Itoa(pgadmintest.Many))
 
 			fetches := 0
 
 			for _, call := range s.fake.Calls() {
-				if strings.Contains(call.Path, "/fetch/") {
+				if strings.Contains(call.Path, "/fetch") {
 					fetches++
 				}
 			}
 
 			expect(t, "fetch calls", fetches, tt.expected)
+			expect(t, "rows of a short result", len(client.Query("select two").Rows), 2)
+			expect(t, "kinds of an update", client.Query("update t set x = 1").Kinds, "CZ")
 		})
+	}
+}
+
+func TestApp_ServerWithoutASavedPassword(t *testing.T) {
+	t.Parallel()
+
+	fake := pgadmintest.New(t, pgadmintest.Server{ID: 9, Label: "locked", Database: "postgres", IsLocked: true})
+	s := startOn(t, fake, t.TempDir(), nil)
+	logins := fake.Logins()
+
+	_, refusal := pgwiretest.Connect(t, s.postgres, "locked", "", proxyPassword)
+	if !strings.Contains(refusal["M"], "no working password for server 'locked'") || refusal["H"] == "" {
+		t.Errorf("a server without a saved password is refused with %q, hint %q", refusal["M"], refusal["H"])
+	}
+
+	expect(t, "sqlstate, which must not look like a wrong proxy password", refusal["C"], "08006")
+
+	if extra := fake.Logins() - logins; extra > 1 {
+		t.Errorf("signed in to pgAdmin %d more times over a server password", extra)
 	}
 }
 
@@ -608,5 +636,43 @@ func TestApp_EncryptionIsDeclined(t *testing.T) {
 	answer := make([]byte, 1)
 	if _, err := io.ReadFull(conn, answer); err != nil || answer[0] != 'N' {
 		t.Errorf("an SSLRequest is answered with %q, %v, want N", answer, err)
+	}
+}
+
+func TestApp_ServerCursorPreferenceIsUndone(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		isWindowed bool
+		expected   int
+	}{
+		{name: "asked once where pgadmin has no such switch", isWindowed: false, expected: 1},
+		{name: "switched off for every query tool on pgadmin 9", isWindowed: true, expected: 3},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			s := start(t, nil)
+			s.fake.SetWindowed(tt.isWindowed)
+
+			for range 3 {
+				expect(t, "kinds", s.connect().Query("select two").Kinds, "TDDCZ")
+			}
+
+			switched := 0
+
+			for _, call := range s.fake.Calls() {
+				if strings.HasPrefix(call.Path, "/sqleditor/server_cursor/") {
+					expect(t, "value sent", call.Body, "false")
+
+					switched++
+				}
+			}
+
+			expect(t, "calls to the switch", switched, tt.expected)
+		})
 	}
 }

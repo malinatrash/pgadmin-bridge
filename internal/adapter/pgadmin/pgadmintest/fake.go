@@ -41,6 +41,7 @@ type Server struct {
 	Label       string
 	Database    string
 	IsConnected bool
+	IsLocked    bool
 }
 
 // Call is one request the fake received.
@@ -66,6 +67,7 @@ type Fake struct {
 	logins    int
 	sockets   int
 	paged     bool
+	windowed  bool
 }
 
 // New starts a fake with the given servers; it stops with the test.
@@ -173,6 +175,14 @@ func (f *Fake) SetPaged(isPaged bool) {
 	f.paged = isPaged
 }
 
+// SetWindowed makes the fake hand results out by row numbers, like pgAdmin 8.13 and later.
+func (f *Fake) SetWindowed(isWindowed bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.windowed = isWindowed
+}
+
 // ChangeSchema makes the catalogs look different, as after DDL.
 func (f *Fake) ChangeSchema() {
 	f.mu.Lock()
@@ -247,6 +257,10 @@ func (f *Fake) api(w http.ResponseWriter, r *http.Request, raw []byte) {
 		reply(w, http.StatusOK, ok([]map[string]any{{"_id": "1", "label": "Servers"}}))
 	case path == "/browser/server/nodes/1/":
 		reply(w, http.StatusOK, ok(f.serverNodes()))
+	case strings.HasPrefix(path, "/browser/server/connect/") && f.isLocked(last):
+		reply(w, http.StatusUnauthorized, map[string]any{"success": 0, "errormsg": "", "result": map[string]any{
+			"server_label": "locked", "errmsg": "fe_sendauth: no password supplied", "prompt_password": true,
+		}})
 	case strings.HasPrefix(path, "/browser/server/connect/"):
 		reply(w, http.StatusOK, ok(map[string]any{"connected": true}))
 	case strings.HasPrefix(path, "/browser/database/nodes/"):
@@ -307,9 +321,15 @@ func (f *Fake) databaseOf(parts []string) string {
 
 func (f *Fake) editor(w http.ResponseWriter, parts []string, raw []byte) {
 	action, id := parts[2], parts[len(parts)-1]
+	if action == "server_cursor" && !f.windowed {
+		page(w, http.StatusNotFound, "<html>Not Found</html>")
+
+		return
+	}
+
 	isFetchAll := action == "fetch" && len(parts) == 5
 
-	if isFetchAll {
+	if isFetchAll || action == "fetch_window" {
 		id = parts[3]
 	}
 
@@ -346,6 +366,8 @@ func (f *Fake) editor(w http.ResponseWriter, parts []string, raw []byte) {
 		f.poll(w, current)
 	case "fetch":
 		f.fetch(w, current, isFetchAll)
+	case "fetch_window":
+		f.fetchWindow(w, current, parts)
 	default:
 		reply(w, http.StatusOK, ok(map[string]any{}))
 	}
@@ -385,25 +407,63 @@ func (f *Fake) poll(w http.ResponseWriter, current *tool) {
 		data["additional_messages"] = out.notices
 	}
 
-	if out.columns == nil {
-		data["colinfo"], data["result"] = nil, out.status
-	} else {
-		shown := out.rows
-		if len(shown) > firstPage {
-			shown, current.rest = out.rows[:firstPage], out.rows[firstPage:]
-		}
-
-		data["colinfo"], data["result"], data["has_more_rows"] = out.columns, shown, current.rest != nil
-		if len(shown) == 0 {
-			data["result"] = "SELECT 0"
-		}
+	data["colinfo"], data["result"] = nil, out.status
+	if out.columns != nil {
+		f.show(data, current, out)
 	}
 
 	reply(w, http.StatusOK, ok(data))
 }
 
+// show puts the first page of rows in an answer, with the marks this version of pgAdmin leaves about the rest.
+func (f *Fake) show(data map[string]any, current *tool, out outcome) {
+	shown := out.rows
+	if len(shown) > firstPage {
+		shown, current.rest = out.rows[:firstPage], out.rows[firstPage:]
+	}
+
+	data["colinfo"], data["result"] = out.columns, shown
+	if len(shown) == 0 {
+		data["result"] = "SELECT 0"
+	}
+
+	if f.windowed {
+		current.all = out.rows
+		data["rows_affected"], data["pagination"] = len(out.rows), map[string]any{"next_page": 0}
+
+		return
+	}
+
+	data["has_more_rows"] = current.rest != nil
+}
+
+// fetchWindow returns rows from..to; like the real one it breaks when asked past the end.
+func (f *Fake) fetchWindow(w http.ResponseWriter, current *tool, parts []string) {
+	from, _ := strconv.Atoi(parts[4])
+	to, _ := strconv.Atoi(parts[5])
+
+	if !f.windowed || from > len(current.all) {
+		page(w, http.StatusInternalServerError, "<html>Internal Server Error</html>")
+
+		return
+	}
+
+	rows := current.all[from-1 : min(to, len(current.all))]
+	reply(w, http.StatusOK, ok(map[string]any{"result": rows, "pagination": map[string]any{"next_page": 0}}))
+}
+
+func (f *Fake) isLocked(id string) bool {
+	for _, server := range f.servers {
+		if strconv.Itoa(server.ID) == id {
+			return server.IsLocked
+		}
+	}
+
+	return false
+}
+
 func (f *Fake) fetch(w http.ResponseWriter, current *tool, isFetchAll bool) {
-	if isFetchAll && f.paged {
+	if (isFetchAll && f.paged) || f.windowed {
 		page(w, http.StatusNotFound, "<html>Not Found</html>")
 
 		return

@@ -27,6 +27,7 @@ const (
 	toolIDSpan  = 9_000_000
 	txActive    = 2
 	txFailed    = 3
+	windowSize  = 10_000
 	stateBusy   = "Busy"
 	stateCancel = "Cancel"
 	stateOK     = "Success"
@@ -40,6 +41,21 @@ type answer struct {
 	Columns []columnInfo   `json:"colinfo"`
 	Notices string         `json:"additional_messages"`
 	Tx      int            `json:"transaction_status"`
+	Total   int            `json:"rows_affected"`
+	Paging  *pagination    `json:"pagination"`
+}
+
+// pagination is sent by pgAdmin 8.13 and later, which hands a result out in windows of row numbers.
+type pagination struct {
+	NextPage int `json:"next_page"`
+}
+
+// position is how much of a result has been read, and how to ask for the rest.
+type position struct {
+	read       int
+	total      int
+	hasMore    bool
+	isWindowed bool
 }
 
 type started struct {
@@ -49,6 +65,7 @@ type started struct {
 
 type fetched struct {
 	rows    [][]jsontext.Value
+	at      position
 	hasMore bool
 	err     error
 }
@@ -123,7 +140,33 @@ func (t *tool) initialize(ctx context.Context) error {
 		path += fmt.Sprintf("/%d", id)
 	}
 
-	_, err := t.post(ctx, path, map[string]string{"dbname": t.database}, port.PriorityInteractive)
+	// pgAdmin 9 lets these override what the person ticked for themselves in its preferences
+	options := map[string]any{
+		"dbname":        t.database,
+		"auto_commit":   true,
+		"auto_rollback": false,
+		"server_cursor": false,
+	}
+
+	if _, err := t.post(ctx, path, options, port.PriorityInteractive); err != nil {
+		return err
+	}
+
+	return t.refuseServerCursor(ctx)
+}
+
+// refuseServerCursor undoes a preference of pgAdmin 9 under which a Query Tool runs nothing but a lone SELECT.
+func (t *tool) refuseServerCursor(ctx context.Context) error {
+	if t.client.cursorSwitchSupport() == supportNo {
+		return nil
+	}
+
+	_, err := t.post(ctx, fmt.Sprintf("/sqleditor/server_cursor/%d", t.id.Load()), false, port.PriorityInteractive)
+	if _, isMissing := errors.AsType[*port.PgError](err); isMissing {
+		t.client.setCursorSwitch(supportNo)
+
+		return nil
+	}
 
 	return err
 }
@@ -234,25 +277,23 @@ func (t *tool) result(ctx context.Context, done *answer, priority port.Priority)
 	return &port.Result{
 		Columns:  columnsOf(done.Columns),
 		IsRowset: done.Columns != nil,
-		Rows:     t.rows(ctx, rowsOf(done.Result), done.HasMore, priority),
+		Rows:     t.rows(ctx, done, priority),
 		Status:   statusOf(done.Result),
 		Notices:  done.Notices,
 	}, nil
 }
 
 // rows yields the first rows and asks for the rest while they are being sent to the client.
-func (t *tool) rows(
-	ctx context.Context,
-	batch [][]jsontext.Value,
-	hasMore bool,
-	priority port.Priority,
-) iter.Seq2[port.Row, error] {
+func (t *tool) rows(ctx context.Context, done *answer, priority port.Priority) iter.Seq2[port.Row, error] {
 	return func(yield func(port.Row, error) bool) {
+		batch := rowsOf(done.Result)
+		at := positionOf(done, len(batch))
+
 		for {
 			var next chan fetched
-			if hasMore {
+			if at.hasMore {
 				next = make(chan fetched, 1)
-				go func() { next <- t.fetch(ctx, priority) }()
+				go func() { next <- t.fetch(ctx, at, priority) }()
 			}
 
 			for _, raw := range batch {
@@ -272,13 +313,62 @@ func (t *tool) rows(
 				return
 			}
 
-			batch, hasMore = more.rows, len(more.rows) > 0 && more.hasMore
+			batch, at = more.rows, more.at
 		}
 	}
 }
 
-// fetch reads what is left of the result in one call where pgAdmin can, a page at a time otherwise.
-func (t *tool) fetch(ctx context.Context, priority port.Priority) fetched {
+// positionOf tells from the first answer how the rest of the result is to be read.
+func positionOf(done *answer, read int) position {
+	at := position{read: read, total: done.Total, hasMore: done.HasMore, isWindowed: done.Paging != nil}
+	if at.isWindowed && done.Columns != nil {
+		at.hasMore = done.Paging.NextPage == 1 || read < done.Total
+	}
+
+	return at
+}
+
+// fetch reads the next part of the result the way this pgAdmin hands it out.
+func (t *tool) fetch(ctx context.Context, at position, priority port.Priority) fetched {
+	if at.isWindowed {
+		return t.fetchWindow(ctx, at, priority)
+	}
+
+	part := t.fetchRest(ctx, priority)
+	part.at = position{read: at.read + len(part.rows), hasMore: len(part.rows) > 0 && part.hasMore}
+
+	return part
+}
+
+// fetchWindow reads rows by number; asking past the end is an error in pgAdmin, and so is getting none here.
+func (t *tool) fetchWindow(ctx context.Context, at position, priority port.Priority) fetched {
+	first, last := at.read+1, at.read+windowSize
+	if at.total > at.read {
+		last = min(last, at.total)
+	}
+
+	path := fmt.Sprintf("/sqleditor/fetch_window/%d/%d/%d", t.id.Load(), first, last)
+
+	reply, err := t.lane.do(ctx, call{method: http.MethodGet, path: path, priority: priority})
+	if err != nil {
+		return fetched{err: err}
+	}
+
+	window := dataOf(reply)
+
+	rows := rowsOf(window.Result)
+	if len(rows) == 0 {
+		return fetched{err: lost(false, "pgAdmin returned no rows from %d on; the result is incomplete", first)}
+	}
+
+	at.read += len(rows)
+	at.hasMore = at.read < at.total || (window.Paging != nil && window.Paging.NextPage == 1)
+
+	return fetched{rows: rows, at: at}
+}
+
+// fetchRest reads what is left of the result in one call where pgAdmin can, a page at a time otherwise.
+func (t *tool) fetchRest(ctx context.Context, priority port.Priority) fetched {
 	path := fmt.Sprintf("/sqleditor/fetch/%d", t.id.Load())
 	known := t.client.fetchAllSupport()
 

@@ -11,9 +11,10 @@ import (
 )
 
 const (
-	codeInternal  = "XX000"
-	codeCanceled  = "57014"
-	severityError = "ERROR"
+	codeInternal   = "XX000"
+	codeCanceled   = "57014"
+	codeConnection = "08006"
+	severityError  = "ERROR"
 )
 
 var (
