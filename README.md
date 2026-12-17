@@ -34,8 +34,13 @@ its Query Tool, exactly as if you typed them in the browser.
 
 - **No new access.** It uses the account and the servers you already have in pgAdmin. Nothing on
   the database or pgAdmin side changes, and pgAdmin's own audit log keeps recording every statement.
-- **Any client.** psql, DataGrip, DBeaver, TablePlus, pgcli, JDBC/Spring, psycopg, node-postgres,
-  Go `pgx`, Rails, Django: anything that speaks the PostgreSQL wire protocol (simple and extended).
+- **Any client.** Whatever speaks the PostgreSQL protocol. Checked against a real pgAdmin: `psql`, the
+  JDBC driver that DataGrip, DBeaver and Spring use, Go `pgx`, Python `psycopg`, `asyncpg`, SQLAlchemy
+  and pandas, `node-postgres`, Prisma, `postgres_fdw`.
+- **Not only for IDEs.** [Run your own backend](docs/guides/backend.md) against a remote test database,
+  [copy tables into a local PostgreSQL](docs/guides/local-copy.md),
+  [script it with psql](docs/guides/psql.md) or [Python](docs/guides/python.md),
+  [let an AI assistant read the schema](docs/guides/ai-assistant.md).
 - **Zero dependencies.** One static binary built from the Go standard library alone, an image that takes
   less than 3 MB to pull, a web UI to configure it.
 - **Any pgAdmin.** Every change is tested against real pgAdmin 4 releases from 6.21 to the latest 9.x.
@@ -142,6 +147,8 @@ go run ./cmd/pgadmin-bridge                      # Go 1.27+, no dependencies
 | <img src="docs/screenshots/instances.png" alt="pgAdmin instances with discovered servers"> | <img src="docs/screenshots/add-instance.png" alt="Add a pgAdmin instance and test the login"> |
 
 ## Connect your client
+
+Step by step, with the limits of each: [guides for psql, IDEs, backends, Python and more](docs/guides/README.md).
 
 | Field    | Value |
 |----------|-------|

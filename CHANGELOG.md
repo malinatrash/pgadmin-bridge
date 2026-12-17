@@ -5,6 +5,23 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Guides for every way to use a database behind pgAdmin: [docs/guides](docs/guides/README.md).
+- Prepared statements tell their real parameter types, inferred by the server. Go `pgx`, Python
+  `asyncpg` and other drivers that encode parameters themselves now work in their default modes; before,
+  `pgx` failed on any parameter that was not a string.
+- Binary `interval`, `jsonb` and character types, and arrays of every type the bridge knows, which
+  `prisma db pull` needs.
+
+### Fixed
+
+- **A query that ends with a string, such as `where status = 'paid'`, failed inside a transaction** with
+  a syntax error, and ran without the row cap outside of one. Versions 2.0.0 and 2.0.1.
+- `INSERT`, `UPDATE` and `DELETE` with `RETURNING` are described. Before, the JDBC driver failed on the
+  fifth execution of one that had a timestamp parameter, which is what most services do when they save a
+  row with `created_at`.
+
 ## [2.0.1] - 2026-12-17
 
 Update if your pgAdmin is 8.13 or newer.
